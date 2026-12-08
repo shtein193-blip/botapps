@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MotionPro</title>
+<style>
+html,body{margin:0;height:100%;background:var(--tg-theme-bg-color,#0e1014);color:var(--tg-theme-hint-color,#8b9099);font:15px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+.w{height:100%;display:grid;place-items:center;text-align:center}
+.s{width:34px;height:34px;margin:0 auto 14px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;animation:r .8s linear infinite;opacity:.7}
+@keyframes r{to{transform:rotate(360deg)}}
+</style></head>
+<body><div class="w"><div><div class="s" id="s"></div><div id="m">Открываю MotionPro…</div></div></div>
+<script>
+// Постоянный адрес Mini App: берёт текущий адрес сервера из urls.json и переходит туда,
+// сохраняя параметры Telegram (#tgWebAppData…, ?startapp…). Адрес обновляет сам сервер ботов.
+var APP = "motionpro", SUFFIX = "/app/", OWNER = "shtein193-blip", REPO = "botapps";
+function go(u) { location.replace(u.replace(/\/+$/, "") + SUFFIX + location.search + location.hash); }
+function fail() { document.getElementById("s").style.display = "none"; document.getElementById("m").textContent = "Сервер перезапускается — попробуй через минуту"; }
+function j(url, hdr) { return fetch(url, { cache: "no-store", headers: hdr || {} }).then(function (r) { if (!r.ok) throw r.status; return r.json(); }); }
+var t = Date.now();
+j("https://api.github.com/repos/" + OWNER + "/" + REPO + "/contents/urls.json?ref=main&t=" + t, { Accept: "application/vnd.github.raw+json" })
+  .catch(function () { return j("../urls.json?t=" + t); })
+  .then(function (d) { d && d[APP] ? go(d[APP]) : fail(); })
+  .catch(fail);
+</script></body></html>
