@@ -419,24 +419,61 @@
       try {
         const r = await api("/api/buy", { method: "POST", body: JSON.stringify({ pack: p.id, agree: true }) });
         close();
-        if (r.mode === "invoice" && tg?.openInvoice) {
-          // запасной путь: на некоторых клиентах окно оплаты внутри приложения не открывается — тогда счёт в чат
+        if (r.mode === "invoice") {
+          const canOpen = typeof tg?.openInvoice === "function" &&
+            (typeof tg.isVersionAtLeast !== "function" || tg.isVersionAtLeast("6.1")) &&
+            typeof r.link === "string" && r.link.length > 0;
           const fb = sheet(`<h2 class="display" style="font-size:26px">Оплата ${rub(r.amount)}</h2>
-            <p class="muted">Сейчас откроется окно оплаты Telegram. Если оно не появилось — пришлю счёт в чат с ботом, оплатить можно там.</p>
-            <div class="btn-row"><button class="btn" id="fbx">Закрыть</button><button class="btn primary" id="fbc">📩 Счёт в чат</button></div>`, null);
-          $("#fbx").onclick = fb;
-          $("#fbc").onclick = async () => {
-            $("#fbc").disabled = true;
-            try { await api("/api/buy/chat", { method: "POST", body: JSON.stringify({ purchase_id: r.purchase_id }) }); fb(); notify(); toast("Счёт отправлен в чат с ботом"); setTimeout(() => tg.close(), 1200); }
-            catch (e) { toast(e.message); $("#fbc").disabled = false; }
+            <p class="muted" id="fbstatus" role="status">${canOpen ? "Открой окно Telegram, чтобы оплатить внутри приложения." : "Этот клиент не может открыть окно оплаты. Счёт можно получить в чате."}</p>
+            <div class="btn-row"><button class="btn" id="fbx">Закрыть</button>${canOpen ? '<button class="btn primary" id="fbo">Открыть оплату</button>' : ""}<button class="btn" id="fbc">📩 Счёт в чат</button></div>`, null);
+          const open = $("#fbo"), chat = $("#fbc"), statusText = $("#fbstatus");
+          let closed = false, watching = false, opening = false, timer;
+          const dismiss = () => { closed = true; clearTimeout(timer); fb(); };
+          $("#fbx").onclick = dismiss;
+          chat.onclick = async () => {
+            if (chat.disabled) return;
+            chat.disabled = true;
+            try {
+              await api("/api/buy/chat", { method: "POST", body: JSON.stringify({ purchase_id: r.purchase_id }) });
+              if (!closed) {
+                statusText.textContent = "Счёт отправлен в чат с ботом. Оплати его там.";
+                chat.textContent = "Счёт отправлен";
+                if (open) open.disabled = true;
+              }
+            } catch (e) {
+              if (!closed) { statusText.textContent = e.message; chat.disabled = false; }
+            }
           };
-          try {
-            tg.openInvoice(r.link, async (status) => {
-              fb();
-              if (status === "paid") { notify(); toast(`+${r.tokens} 💎 — спасибо!`); await waitPaid(r.purchase_id); }
-              else if (status === "failed") toast("Оплата не прошла");
-            });
-          } catch (e) { toast("Окно оплаты не открылось — нажми «Счёт в чат»"); }
+          if (open) open.onclick = () => {
+            if (opening || closed || chat.disabled) return;
+            opening = true; open.disabled = true; chat.disabled = true;
+            statusText.textContent = "Открываю окно Telegram…";
+            timer = setTimeout(() => {
+              if (closed) return;
+              chat.disabled = false;
+              statusText.textContent = "Если окно не появилось, отправь счёт в чат.";
+            }, 3500);
+            try {
+              tg.openInvoice(r.link, async (status) => {
+                if (closed) return;
+                clearTimeout(timer);
+                opening = false;
+                if (status === "paid" || status === "pending") {
+                  chat.disabled = true;
+                  statusText.textContent = "Проверяю оплату…";
+                  if (!watching) { watching = true; await waitPaid(r.purchase_id); }
+                } else {
+                  // If a chat invoice was already sent, don't open or resend an invoice.
+                  if (chat.textContent === "Счёт отправлен") return;
+                  open.disabled = false; chat.disabled = false;
+                  statusText.textContent = status === "failed" ? "Оплата не прошла. Можно попробовать снова." : "Окно закрыто. Можно открыть его снова или отправить счёт в чат.";
+                }
+              });
+            } catch (e) {
+              clearTimeout(timer); opening = false; chat.disabled = false; open.disabled = false;
+              statusText.textContent = "Окно не открылось. Попробуй снова или отправь счёт в чат.";
+            }
+          };
         } else if (r.mode === "redirect") {
           tg ? tg.openLink(r.url) : window.open(r.url);
           toast("Ожидаю оплату…"); waitPaid(r.purchase_id, 180);
